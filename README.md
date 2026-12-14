@@ -57,20 +57,22 @@ del repositorio en cada fecha.
 ## Cómo está organizado
 
 ```
-interprete-txlang.rkt        el interpretador, en nueve secciones
+interprete-txlang.rkt        fachada: reúne los ocho módulos de src/ y los vuelve a exportar
+src/sintaxis.rkt             especificación léxica y gramatical, scan&parse
+src/unparse.rkt              del árbol de sintaxis abstracta de vuelta al texto
+src/ambiente.rkt             TAD ambiente
+src/almacen.rkt              TAD almacén y pila de transacciones
+src/valores.rkt              valores expresados y sus extractores
+src/tipos.rkt                tipos, ambiente de tipos y chequeo del programa
+src/interprete.rkt           value-of, primitivas, registros, atomic y abort
+src/interfaz.rkt             interpretar, correr y tipo-del-programa
 pruebas-txlang.rkt           la batería de pruebas del grupo
 ejemplos-anexo.rkt           los diez programas del anexo del enunciado
-docs/informe-correccion.md   se llena la plantilla (entrega final)
-docs/informe-ast.md          se llena la plantilla (entrega final)
+docs/informe-correccion.md   informe de corrección (entrega final)
+docs/informe-ast.md          informe de árboles de sintaxis abstracta (entrega final)
 ```
 
-`interprete-txlang.rkt` trae el andamiaje mínimo para que las baterías
-corran: una gramática con un solo literal y la interfaz que usan las pruebas
-(`scan&parse`, `unparse`, `correr`, `tipo-del-programa`). Las nueve secciones
-están marcadas y en el orden en que se construye un interpretador; el grupo
-las llena siguiendo el enunciado. Si hacen falta funciones auxiliares, van
-en el mismo archivo. Las plantillas de `docs/` se llenan en el mismo
-archivo, reemplazando los marcadores `{{...}}` y sin quitar las secciones.
+Las pruebas y los ejemplos requieren solo la fachada `interprete-txlang.rkt`, así que el reparto interno de `src/` puede cambiar sin tocarlos.
 
 ## Cómo se corre
 
