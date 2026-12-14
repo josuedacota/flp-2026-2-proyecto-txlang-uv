@@ -290,6 +290,189 @@
 (prueba-rechazo "abort fuera de atomic" "abort(\"solo\")")
 (prueba-rechazo "abort con un mensaje que no es cadena" "atomic abort(1) onfail (m) 0 end")
 
+
+;; Registros
+(define contiene?
+  (lambda (texto fragmento)
+    (let ((n (string-length texto)) (m (string-length fragmento)))
+      (let buscar ((i 0))
+        (cond ((> (+ i m) n) #f)
+              ((string=? (substring texto i (+ i m)) fragmento) #t)
+              (else (buscar (+ i 1))))))))
+
+;; El chequeador rechaza el programa y el mensaje contiene el fragmento.
+(define prueba-mal-tipado
+  (lambda (etiqueta texto fragmento)
+    (let ((r (with-handlers ((exn:fail? (lambda (e) (string-append "ERROR: " (exn-message e)))))
+               (begin (tipo-del-programa texto) "SIN ERROR"))))
+      (if (and (empieza-con-error? r) (contiene? r fragmento))
+          (begin (set! pasadas (+ pasadas 1))
+                 (eopl:printf "  ok    ~a  [~a]~%" etiqueta r))
+          (begin (set! fallidas (+ fallidas 1))
+                 (eopl:printf "  FALLA ~a: se esperaba un error con ~s y llegó ~s~%"
+                              etiqueta fragmento r))))))
+
+;; Evalúa sin pasar por el chequeador, para probar los errores del evaluador.
+(define evaluar-sin-chequeo
+  (lambda (texto)
+    (with-handlers ((exn:fail? (lambda (e) (string-append "ERROR: " (exn-message e)))))
+      (let ((pgm (scan&parse texto)))
+        (begin
+          (inicializar-almacen!)
+          (reiniciar-salida!)
+          (cases programa pgm
+            (un-programa (decls cuerpo)
+              (begin
+                (registrar-registros! decls)
+                (valor->texto (value-of cuerpo (ambiente-vacio)))))))))))
+
+(define prueba-error-evaluador
+  (lambda (etiqueta texto fragmento)
+    (let ((r (evaluar-sin-chequeo texto)))
+      (if (and (empieza-con-error? r) (contiene? r fragmento))
+          (begin (set! pasadas (+ pasadas 1))
+                 (eopl:printf "  ok    ~a  [~a]~%" etiqueta r))
+          (begin (set! fallidas (+ fallidas 1))
+                 (eopl:printf "  FALLA ~a: se esperaba un error con ~s y llegó ~s~%"
+                              etiqueta fragmento r))))))
+
+(prueba "registro: acceso a un campo"
+  "record P { nombre: string, edad: int }
+   let p = new P { nombre = \"Ana\", edad = 30 } in field(p, edad) end" "30")
+(prueba "registro: los campos van en cualquier orden"
+  "record P { nombre: string, edad: int }
+   let p = new P { edad = 30, nombre = \"Ana\" } in field(p, nombre) end" "Ana")
+(prueba "registro: campo mutable"
+  "record Caja { valor: ref(int) }
+   let c = new Caja { valor = ref(1) } in
+     begin set field(c, valor) := 8; deref(field(c, valor)) end
+   end" "8")
+(prueba "registro: dos registros declarados"
+  "record A { x: int }
+   record B { a: A, y: int }
+   let b = new B { y = 2, a = new A { x = 5 } } in +(field(field(b, a), x), field(b, y)) end" "7")
+(prueba "registro: se pasa a un procedimiento"
+  "record P { x: int }
+   let f = proc (p: P) field(p, x) end in apply f (new P { x = 9 }) end" "9")
+(prueba "registro: la reversión no toca la identidad del registro"
+  "record Cuenta { saldo: ref(int) }
+   let c = new Cuenta { saldo = ref(100) } in
+     begin
+       atomic begin set field(c, saldo) := 0; abort(\"x\") end onfail (m) unit end;
+       deref(field(c, saldo))
+     end
+   end" "100")
+(prueba-rechazo "registro: falta un campo"
+  "record P { a: int, b: int } new P { a = 1 }")
+(prueba-rechazo "registro: sobra un campo"
+  "record P { a: int } new P { a = 1, b = 2 }")
+(prueba-rechazo "registro: campo repetido"
+  "record P { a: int } new P { a = 1, a = 2 }")
+(prueba-rechazo "registro: campo inexistente en field"
+  "record P { a: int } let p = new P { a = 1 } in field(p, z) end")
+(prueba-rechazo "registro: new de un registro no declarado" "new Z { a = 1 }")
+(prueba-rechazo "registro: record sin campos" "record P { } 1")
+(prueba-rechazo "registro: new sin campos" "record P { a: int } new P { }")
+(prueba-rechazo "registro: declarado dos veces" "record P { a: int } record P { b: int } 1")
+(prueba-rechazo "registro: campo repetido en la declaración" "record P { a: int, a: bool } 1")
+(prueba-rechazo "registro: tipo de campo no declarado" "record P { a: Q } 1")
+
+(prueba-error-evaluador "evaluador: falta un campo en new"
+  "record P { a: int, b: int } new P { a = 1 }" "falta el campo")
+(prueba-error-evaluador "evaluador: sobra un campo en new"
+  "record P { a: int } new P { a = 1, b = 2 }" "no existe en el registro")
+(prueba-error-evaluador "evaluador: campo repetido en new"
+  "record P { a: int } new P { a = 1, a = 2 }" "más de una vez")
+(prueba-error-evaluador "evaluador: field con campo inexistente"
+  "record P { a: int } let p = new P { a = 1 } in field(p, z) end" "no tiene el campo")
+(prueba-error-evaluador "evaluador: field sobre un valor que no es registro"
+  "field(5, a)" "se esperaba registro")
+(prueba-error-evaluador "evaluador: new de un registro no declarado"
+  "new Z { a = 1 }" "no está declarado")
+
+;; Tipos asignados por el chequeador
+(prueba-tipo "tipo de un proc" "proc (x: int) x end" "(int -> int)")
+(prueba-tipo "tipo de un proc sin parámetros" "proc () 1 end" "( -> int)")
+(prueba-tipo "tipo de un proc con celda"
+  "proc (r: ref(int), n: int) set r := n end" "(ref(int), int -> unit)")
+(prueba-tipo "tipo de ref" "ref(true)" "ref(bool)")
+(prueba-tipo "tipo de ref de ref" "ref(ref(1.5))" "ref(ref(float))")
+(prueba-tipo "tipo de deref" "deref(ref(\"a\"))" "string")
+(prueba-tipo "tipo de while" "while false do 1 end" "unit")
+(prueba-tipo "tipo de un if con elif" "if true then 1 elif false then 2 else 3 end" "int")
+(prueba-tipo "tipo de una comparación" "<(1, 2)" "bool")
+(prueba-tipo "tipo de to-number con literal flotante" "to-number(\"3.5\")" "float")
+(prueba-tipo "tipo de letrec"
+  "letrec int fact (n: int) = if ==(n, 0) then 1 else *(n, apply fact (-(n, 1))) end
+   in fact end" "(int -> int)")
+(prueba-tipo "tipo de un atomic" "atomic 1 onfail (m) 2 end" "int")
+(prueba-tipo "abort se adapta al tipo del manejador" "atomic abort(\"x\") onfail (m) 7 end" "int")
+(prueba-tipo "abort se adapta a la rama contraria" "if true then abort(\"x\") else 1.5 end" "float")
+(prueba-tipo "tipo de un registro"
+  "record Cuenta { titular: string, saldo: ref(int) }
+   new Cuenta { titular = \"Ana\", saldo = ref(1) }" "Cuenta")
+(prueba-tipo "tipo de field"
+  "record Cuenta { titular: string, saldo: ref(int) }
+   let c = new Cuenta { titular = \"Ana\", saldo = ref(1) } in field(c, saldo) end" "ref(int)")
+
+;; Programas mal tipados: el chequeador reporta qué esperaba y qué encontró
+(prueba-mal-tipado "mal tipado: suma de int y bool"
+  "+(1, true)" "se esperaba int y se encontró bool")
+(prueba-mal-tipado "mal tipado: set con tipo equivocado (ejemplo 9)"
+  "let bandera = ref(true) in set bandera := 1 end" "se esperaba bool y se encontró int")
+(prueba-mal-tipado "mal tipado: deref de un entero"
+  "deref(5)" "se esperaba ref(T) y se encontró int")
+(prueba-mal-tipado "mal tipado: set sobre un entero"
+  "set 1 := 2" "se esperaba ref(T) y se encontró int")
+(prueba-mal-tipado "mal tipado: if con prueba entera"
+  "if 1 then 2 else 3 end" "se esperaba bool y se encontró int")
+(prueba-mal-tipado "mal tipado: ramas de distinto tipo"
+  "if true then 1 else \"a\" end" "se esperaba int y se encontró string")
+(prueba-mal-tipado "mal tipado: while con condición entera"
+  "while 0 do 1 end" "se esperaba bool y se encontró int")
+(prueba-mal-tipado "mal tipado: argumento equivocado"
+  "apply proc (x: int) x end (true)" "se esperaba int y se encontró bool")
+(prueba-mal-tipado "mal tipado: aridad de apply"
+  "let f = proc (x: int) x end in apply f (1, 2) end"
+  "se esperaba 1 argumento(s) y se encontró 2")
+(prueba-mal-tipado "mal tipado: apply de un entero"
+  "apply 5 (1)" "se esperaba un procedimiento")
+(prueba-mal-tipado "mal tipado: abort con un entero"
+  "atomic abort(1) onfail (m) 0 end" "se esperaba string y se encontró int")
+(prueba-mal-tipado "mal tipado: cuerpo y manejador de distinto tipo"
+  "atomic 1 onfail (m) \"x\" end" "se esperaba int y se encontró string")
+(prueba-mal-tipado "mal tipado: el manejador recibe un string"
+  "atomic 1 onfail (m) +(m, 1) end" "se esperaba int o float y se encontró string")
+(prueba-mal-tipado "mal tipado: letrec devuelve otro tipo"
+  "letrec int f (n: int) = true in 1 end" "se esperaba int y se encontró bool")
+(prueba-mal-tipado "mal tipado: concat con un entero"
+  "concat(\"a\", 1)" "se esperaba string y se encontró int")
+(prueba-mal-tipado "mal tipado: resto con flotantes"
+  "%(1.0, 2.0)" "se esperaba int y se encontró float")
+(prueba-mal-tipado "mal tipado: igualdad entre int y bool"
+  "==(1, true)" "se esperaba int y se encontró bool")
+(prueba-mal-tipado "mal tipado: variable no ligada" "x" "no está ligada")
+(prueba-mal-tipado "mal tipado: campo con tipo equivocado"
+  "record P { a: int } new P { a = true }" "se esperaba int y se encontró bool")
+(prueba-mal-tipado "mal tipado: falta un campo"
+  "record P { a: int, b: int } new P { a = 1 }" "falta el campo b")
+(prueba-mal-tipado "mal tipado: sobra un campo"
+  "record P { a: int } new P { a = 1, b = 2 }" "no existe en el registro")
+(prueba-mal-tipado "mal tipado: field de un campo inexistente"
+  "record P { a: int } let p = new P { a = 1 } in field(p, z) end"
+  "no declara el campo z")
+(prueba-mal-tipado "mal tipado: field sobre un entero"
+  "field(5, a)" "se esperaba un registro y se encontró int")
+(prueba-mal-tipado "mal tipado: parámetro con registro no declarado"
+  "proc (p: Q) 1 end" "el tipo Q no está declarado")
+(prueba-mal-tipado "mal tipado: record sin campos"
+  "record P { } 1" "al menos un campo")
+(prueba-mal-tipado "mal tipado: new sin campos"
+  "record P { a: int } new P { }" "no se dio ninguno")
+
+;; Un programa mal tipado no se evalúa: print no escribe nada y no se toca el almacén.
+(prueba-rechazo "mal tipado no se evalúa" "begin print(\"no debe salir\"); +(1, true) end")
+
 ;;; ==========================================================
 ;;; Resumen
 ;;; ==========================================================
