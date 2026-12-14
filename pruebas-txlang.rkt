@@ -241,6 +241,55 @@
 ;; (prueba-tipo "tipo de un proc" "proc (x: int) x end" "(int -> int)")
 ;; (prueba-rechazo "suma de int y bool" "+(1, true)")
 
+;; Transacciones
+(prueba "atomic confirma"
+  "let c = ref(1) in begin atomic set c := 2 onfail (m) unit end; deref(c) end end" "2")
+(prueba "atomic devuelve el valor del cuerpo" "atomic 7 onfail (m) 0 end" "7")
+(prueba "deref ve lo tentativo"
+  "let c = ref(1) in atomic begin set c := 9; deref(c) end onfail (m) 0 end end" "9")
+(prueba "abort revierte y el manejador recibe el mensaje"
+  "let c = ref(1) in
+   let r = atomic begin set c := 2; set c := 3; abort(\"no\") end onfail (m) m end
+   in concat(r, to-string(deref(c))) end end" "no1")
+(prueba "la hija aborta y revierte solo lo suyo"
+  "let a = ref(1), b = ref(1) in
+   begin
+     atomic
+       begin set a := 2;
+             atomic begin set b := 99; abort(\"x\") end onfail (m) unit end
+       end
+     onfail (m) unit end;
+     concat(to-string(deref(a)), to-string(deref(b)))
+   end end" "21")
+(prueba "la hija confirma y el padre aborta"
+  "let a = ref(1) in
+   begin
+     atomic begin atomic set a := 2 onfail (m) unit end; abort(\"x\") end
+     onfail (m) unit end;
+     deref(a)
+   end end" "1")
+(prueba "abort en el manejador lo atrapa el padre"
+  "let a = ref(1) in
+   begin
+     atomic
+       begin set a := 2;
+             atomic abort(\"hija\") onfail (m) abort(\"manejador\") end
+       end
+     onfail (m) concat(m, to-string(deref(a))) end
+   end end" "manejador1")
+(prueba "abort desde un procedimiento"
+  "let a = ref(1) in
+   let f = proc () begin set a := 5; abort(\"f\") end end
+   in begin atomic apply f () onfail (m) unit end; deref(a) end end end" "1")
+(prueba "celda creada dentro se descarta y el almacén sigue sirviendo"
+  "let a = ref(1) in
+   begin
+     atomic let b = ref(2) in abort(\"x\") end onfail (m) unit end;
+     let d = ref(3) in +(deref(a), deref(d)) end
+   end end" "4")
+(prueba-rechazo "abort fuera de atomic" "abort(\"solo\")")
+(prueba-rechazo "abort con un mensaje que no es cadena" "atomic abort(1) onfail (m) 0 end")
+
 ;;; ==========================================================
 ;;; Resumen
 ;;; ==========================================================
