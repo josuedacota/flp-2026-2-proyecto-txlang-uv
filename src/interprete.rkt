@@ -200,7 +200,69 @@
 ;;; 8. Interpretador
 ;;; ==========================================================
 ;; Los argumentos y las ligaduras se evalúan de izquierda a derecha.
-;; new y field llegan en la segunda parte.
+
+;; Registros declarados: lista de pares (nombre . campos), con los campos en el
+;; orden de la declaración. Lo llena registrar-registros! antes de evaluar.
+(define registros-declarados '())
+
+(define registrar-registro!
+  (lambda (d)
+    (cases decl-registro d
+      (registro-decl (nombre campos tipos)
+        (begin
+          (if (assq nombre registros-declarados)
+              (eopl:error 'record "el registro ~s ya fue declarado" nombre)
+              #t)
+          (if (null? campos)
+              (eopl:error 'record "el registro ~s no declara campos" nombre)
+              #t)
+          (set! registros-declarados
+                (cons (cons nombre campos) registros-declarados)))))))
+
+(define registrar-registros!
+  (lambda (decls)
+    (begin
+      (set! registros-declarados '())
+      (for-each registrar-registro! decls))))
+
+(define campos-del-registro
+  (lambda (nombre)
+    (let ((r (assq nombre registros-declarados)))
+      (if r
+          (cdr r)
+          (eopl:error 'new "el registro ~s no está declarado" nombre)))))
+
+(define primer-repetido
+  (lambda (ids)
+    (cond ((null? ids) #f)
+          ((memq (car ids) (cdr ids)) (car ids))
+          (else (primer-repetido (cdr ids))))))
+
+(define primer-ausente
+  (lambda (ids en-ids)
+    (cond ((null? ids) #f)
+          ((memq (car ids) en-ids) (primer-ausente (cdr ids) en-ids))
+          (else (car ids)))))
+
+;; Todos los campos declarados, sin repetidos ni sobrantes.
+(define verificar-campos
+  (lambda (nombre declarados dados)
+    (let ((repetido (primer-repetido dados))
+          (sobrante (primer-ausente dados declarados))
+          (faltante (primer-ausente declarados dados)))
+      (cond (repetido
+             (eopl:error 'new "el campo ~s se dio más de una vez en ~s" repetido nombre))
+            (sobrante
+             (eopl:error 'new "el campo ~s no existe en el registro ~s" sobrante nombre))
+            (faltante
+             (eopl:error 'new "falta el campo ~s del registro ~s" faltante nombre))
+            (else #t)))))
+
+;; Los valores de vals (en el orden en que se dieron) reordenados al orden de
+;; la declaración.
+(define ordenar-valores
+  (lambda (declarados dados vals)
+    (map (lambda (c) (list-ref vals (posicion c dados))) declarados)))
 
 ;; Salida del bloque atomic más interno que se está ejecutando, o #f si no hay
 ;; ninguno. abort salta por ella.
@@ -337,6 +399,13 @@
           (if salida-actual
               (salida-actual (list #f mensaje))
               (eopl:error 'abort "abort fuera de un bloque atomic: ~a" mensaje))))
-      (else (eopl:error 'value-of "se implementa en la segunda parte")))))
+      (new-exp (nombre campos exps)
+        (let ((declarados (campos-del-registro nombre)))
+          (begin
+            (verificar-campos nombre declarados campos)
+            (record-val nombre declarados
+                        (ordenar-valores declarados campos (evaluar-lista exps amb))))))
+      (field-exp (e campo)
+        (record-campo (value-of e amb) campo)))))
 
 (provide (all-defined-out))

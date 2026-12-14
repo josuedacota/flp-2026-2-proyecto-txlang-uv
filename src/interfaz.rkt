@@ -19,7 +19,10 @@
         (inicializar-almacen!)
         (reiniciar-salida!)
         (cases programa pgm
-          (un-programa (decls cuerpo) (value-of cuerpo (ambiente-vacio))))))))
+          (un-programa (decls cuerpo)
+            (begin
+              (registrar-registros! decls)
+              (value-of cuerpo (ambiente-vacio)))))))))
 
 ;; Lo que usan las baterías: un texto de TxLang-UV y el valor como texto.
 (define correr
